@@ -22,6 +22,10 @@ fn fixture() -> (BuildSpec, BTreeMap<String, Bundle>) {
 }
 
 fn request(pinned: bool) -> String {
+    request_with_supplementation(pinned, "0")
+}
+
+fn request_with_supplementation(pinned: bool, supplementation: &str) -> String {
     let interval = json!({"start":"2026-01-01", "end":"2026-01-31"});
     let input = |name: &str, value: &str| {
         json!({
@@ -33,7 +37,7 @@ fn request(pinned: bool) -> String {
     let mut req = json!({
         "mode":"explain",
         "dataset":{"inputs":[input("snap_countable_earned_income","1000"),
-                             input("work_supplementation_earned_income","0")]},
+                             input("work_supplementation_earned_income",supplementation)]},
         "queries":[{"entity_id":"synthetic:1",
                     "period":{"period_kind":"month","start":"2026-01-01","end":"2026-01-31"},
                     "outputs":[OUTPUT]}]
@@ -54,6 +58,63 @@ fn amount(receipt: &ExecutionReceipt) -> String {
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+#[test]
+fn replay_distinguishes_facts_from_pins() {
+    let (_, packages) = fixture();
+    let expected = &packages[PACKAGE].manifest_sha256;
+    let run = |raw: &str| {
+        let named = Selection::Named {
+            packages: &packages,
+            name: PACKAGE,
+        };
+        observe(named, expected, raw, Policy::AsRequested).unwrap()
+    };
+
+    let baseline = request(false);
+    let supplemented = request_with_supplementation(false, "250");
+    assert!(baseline != supplemented);
+    let (base, original) = run(&baseline);
+    let (facts, adjusted) = run(&supplemented);
+    assert_eq!(amount(&original), "200");
+    assert_eq!(amount(&adjusted), "150");
+
+    // Changing a fact preserves the execution context but changes the receipt.
+    assert_eq!(facts.path, Path::Base);
+    assert_eq!(digest(&facts).unwrap(), digest(&base).unwrap());
+    assert_eq!(adjusted.context_sha256, original.context_sha256);
+    let context_id = digest(&original.context).unwrap();
+    assert_eq!(digest(&adjusted.context).unwrap(), context_id);
+    let receipt_id = digest(&original).unwrap();
+    assert_ne!(digest(&adjusted).unwrap(), receipt_id);
+
+    // The pin produces the same deduction through a different effective program.
+    let (scenario, pinned) = run(&request(true));
+    assert_eq!(amount(&pinned), amount(&adjusted));
+    assert_eq!(scenario.path, Path::Scenario);
+    assert_ne!(scenario.effective_program_id, facts.effective_program_id);
+
+    let (replayed, replay) = run(&baseline);
+    assert_eq!(digest(&replayed).unwrap(), digest(&base).unwrap());
+    assert_eq!(digest(&replay).unwrap(), receipt_id);
+
+    for identity in [&base, &facts, &scenario] {
+        let projection = serde_json::to_string(identity).unwrap();
+        for private in [
+            "synthetic:1",
+            "entity_id",
+            "dataset",
+            "snap_countable_earned_income",
+            "work_supplementation_earned_income",
+            "\"0\"",
+            "\"250\"",
+            "\"750\"",
+            "\"1000\"",
+        ] {
+            assert!(!projection.contains(private));
+        }
+    }
 }
 
 #[test]
