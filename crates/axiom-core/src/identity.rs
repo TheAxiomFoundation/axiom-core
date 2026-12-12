@@ -71,7 +71,7 @@ pub fn observe(
 ) -> Result<(Identity, ExecutionReceipt)> {
     // Native errors can include input values. Keep their stable codes.
     observe_inner(selection, expected_bundle, request_json, policy)
-        .map_err(|e| Error::new(e.code, "local observation failed"))
+        .map_err(|e| Error::new(&e.code, "local observation failed"))
 }
 
 fn observe_inner(
