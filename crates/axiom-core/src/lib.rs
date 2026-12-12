@@ -1,6 +1,7 @@
 //! Unsigned development bundles and strict execution over the pinned Axiom engine.
 pub mod bundle;
 pub mod execution;
+pub mod identity;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

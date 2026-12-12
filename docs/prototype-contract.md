@@ -113,3 +113,38 @@ store or compare-and-swap publication mechanism.
 Signed admission, source-authority integration, knowledge-time reconstruction,
 public or tenant-scoped scenario identity, publication, garbage collection,
 HTTP/WASM adapters, and durable jobs remain future deliverables.
+
+## Local replay identity
+
+The optional Rust function `identity::observe` accepts a named local package
+or a build spec and an independently supplied expected bundle digest.
+It verifies the selection before execution. The caller gets the full private
+receipt and a separate identity. To compare replays, retain the identity's
+`digest` and pass it with the next observation to `identity::check`. A name
+without an observation returns `Status::Unknown`. A mismatch returns an error.
+
+The identity includes the source closure, exact base bytes, executor binary,
+adapter source (`execution.rs`), query periods, output list digests and modes.
+The pinned engine applies pins internally (engine `src/api.rs:322-398`).
+Core derives the effective program ID by hashing the version tag, base
+artifact SHA-256, full engine identity and applied scenario SHA-256 as a
+canonical JSON array. The engine exposes no byte stream after applying pins.
+
+`Policy::AsRequested` runs the native request and propagates failures.
+`Policy::UseBase` explicitly discards requested pins before execution and
+records a fallback with separate requested and applied digests. A successful
+pin counts as a scenario even when the value stays the same. The ordinary
+CLI and Python transport have no automatic retry or change to their receipts.
+Keep observations private. Digests of small sets of pin values can reveal them.
+
+Run `cargo test --locked --test co_snap_identity`. The synthetic January
+2026 Colorado SNAP case checks the earned income deduction. The fixture
+copies two public CC0 module strings verbatim from
+[rulespec-us at 80668176](https://github.com/TheAxiomFoundation/rulespec-us/tree/80668176b0537af67afe010aa13a3ebca4deb99c/us/statutes/7/2014/e)
+(`2.yaml` and `2/B.yaml`). The test pins their closure digest and builds
+the expected manifest in the test binary because that binary forms part
+of the identity. It maps two facts from the
+[Colorado example](https://github.com/TheAxiomFoundation/rulespec-us/blob/80668176b0537af67afe010aa13a3ebca4deb99c/us-co/policies/cdhs/snap/fy-2026-benefit-calculation.test.yaml#L157-L214)
+to the atomic root. The scenario uses the subject amount from
+[the federal companion](https://github.com/TheAxiomFoundation/rulespec-us/blob/80668176b0537af67afe010aa13a3ebca4deb99c/us/statutes/7/2014/e/2.test.yaml#L9-L16).
+The test makes no claim about eligibility or the final allotment.

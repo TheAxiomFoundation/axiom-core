@@ -101,7 +101,13 @@ pub fn execute(
     bundle: &crate::bundle::VerifiedBundle,
     request_json: &str,
 ) -> Result<ExecutionReceipt> {
-    let request = parse_request(request_json)?;
+    execute_parsed(bundle, parse_request(request_json)?)
+}
+
+pub(crate) fn execute_parsed(
+    bundle: &crate::bundle::VerifiedBundle,
+    request: CompiledExecutionRequest,
+) -> Result<ExecutionReceipt> {
     let manifest = bundle.manifest();
     if manifest.engine != engine_identity()? {
         return Err(Error::new(
