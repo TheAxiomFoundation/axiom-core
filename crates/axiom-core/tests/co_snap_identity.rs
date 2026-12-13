@@ -8,7 +8,7 @@ use axiom_core::{
     parse_json,
 };
 use axiom_rules_engine::api::ExecutionMode;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const PACKAGE: &str = "co-snap/earned-income-deduction";
@@ -170,6 +170,8 @@ fn distinguish_four_paths_preserving_native_execution() {
     assert_eq!(amount(&matching), amount(&receipt));
     assert_eq!(same.path, Path::Scenario);
     assert_ne!(same.effective_program_id, base.effective_program_id);
+    // Two pin values are two programs.
+    assert_ne!(same.effective_program_id, scenario.effective_program_id);
     let result = serde_json::to_value(&matching.result).unwrap();
     let executed = result["results"][0]["trace"][PINNED_RULE]["executed_expression"].as_str();
     let pinned = "(if (0 == 0) then 1000 else ";
@@ -220,12 +222,68 @@ fn record_requested_and_actual_modes() {
     // The engine switches a fast request for a parameter output to explain.
     let rate = request(false).replace(OUTPUT, RATE);
     let (explain, _) = run(&rate);
+    // Both ran in explain mode, so only the requested output differs.
+    let err = check(&explain_id, Some(&explain)).unwrap_err();
+    assert_eq!(err.code, "identity_mismatch");
     let (switched, receipt) = run(&rate.replace("explain", "fast"));
     assert_eq!(switched.requested_mode, ExecutionMode::Fast);
     assert_eq!(switched.actual_mode, ExecutionMode::Explain);
     assert!(receipt.result.metadata.fallback_reason.is_some());
     assert_eq!(switched.path, Path::Base);
     assert!(check(&digest(&explain).unwrap(), Some(&switched)).is_err());
+}
+
+#[test]
+fn reject_values_hidden_in_positional_records() {
+    let (spec, packages) = fixture();
+    let expected = &packages[PACKAGE].manifest_sha256;
+    let verified = bundle::verify(&packages[PACKAGE], expected).unwrap();
+    let valid: Value = serde_json::from_str(&request(true)).unwrap();
+    let query = &valid["queries"][0];
+    let mut period = query["period"].clone();
+    period["assessed"] = json!("2026-01-10");
+    let mut input = valid["dataset"]["inputs"][0].clone();
+    input["value"]["note"] = json!("hidden");
+
+    // Each list hides a value that the same record with names may not hold.
+    for (record, hiding) in [
+        (
+            "/queries/0",
+            json!([
+                query["entity_id"],
+                query["period"],
+                query["outputs"],
+                "2026-01-10"
+            ]),
+        ),
+        (
+            "/queries/0",
+            json!([query["entity_id"], period, query["outputs"]]),
+        ),
+        (
+            "/pins/0",
+            json!([valid["pins"][0]["rule"], {"kind":"decimal", "value":"750", "note":"hidden"}]),
+        ),
+        (
+            "/dataset/inputs/0",
+            json!([
+                input["name"],
+                input["entity"],
+                input["entity_id"],
+                input["interval"],
+                input["value"]
+            ]),
+        ),
+    ] {
+        let mut changed = valid.clone();
+        *changed.pointer_mut(record).unwrap() = hiding;
+        let raw = changed.to_string();
+        let executed = execution::execute(&verified, &raw).unwrap_err();
+        assert_eq!(executed.code, "positional_request_record", "{record}");
+        let root = Selection::Root(&spec);
+        let observed = observe(root, expected, &raw, Policy::AsRequested).unwrap_err();
+        assert_eq!(observed.code, "positional_request_record", "{record}");
+    }
 }
 
 #[test]

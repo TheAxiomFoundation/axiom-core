@@ -44,7 +44,9 @@ admission record needs its own immutable identity and invalidation rules.
 `run` consumes the existing native `CompiledExecutionRequest`. The Rust engine's
 types own semantics; the facade adds rejection checks where Serde would otherwise
 silently ignore fields, including buffered tagged scalar values and flattened
-periods. The native response is retained whole under `result`.
+periods. Serde also reads a record written as a list of its values, which would
+hide a field from those checks, so the facade rejects that form. The native
+response is retained whole under `result`.
 
 Requests are parsed from their original bytes so duplicate object keys cannot
 disappear in a map conversion. Unknown fields, duplicate pins, reversed input,
@@ -131,6 +133,10 @@ package name, program, path, requested pins, query periods, requested outputs
 and modes. It does not mean the same household, inputs or amounts. The private receipt holds the omitted fields except the
 input values. Keep the original request for those.
 
+`check` compares the record it is given and doesn't run anything. The fields of
+`Identity` are public, so a match describes a run only if nobody has changed the
+record since `observe` returned it.
+
 Three digests cover exact bytes: `base_artifact_sha256` (the stored artifact),
 `executor_sha256` (the running binary) and `adapter_source_sha256`
 (`execution.rs` only). The others cover canonical JSON of structured values,
@@ -168,7 +174,12 @@ Run `cargo test --locked --test co_snap_identity`. The January 2026 Colorado
 SNAP case checks the earned income deduction. The household is synthetic; the
 rules are not. The fixture copies two public CC0 module strings verbatim from
 [rulespec-us at 80668176](https://github.com/TheAxiomFoundation/rulespec-us/tree/80668176b0537af67afe010aa13a3ebca4deb99c/us/statutes/7/2014/e)
-(`2.yaml` and `2/B.yaml`). The test pins their closure digest and builds
+(`2.yaml` and `2/B.yaml`). In a clone of that repository,
+`git show 80668176:us/statutes/7/2014/e/2.yaml | shasum -a 256` prints
+`5cc15bdd403d91f6838defdea2c32c80d174915daf43a1a0a1ebc1b18dce0904`, and the same
+command for `2/B.yaml` prints
+`f6df3554f1b7dfc588d313652f77c9331ae2272e3086a537fd72bbdebd7cfe66`. The digests of
+the fixture's two strings are the same. The test pins their closure digest and builds
 the expected manifest in the test binary because that binary forms part
 of the identity. It maps two facts from the
 [Colorado example](https://github.com/TheAxiomFoundation/rulespec-us/blob/80668176b0537af67afe010aa13a3ebca4deb99c/us-co/policies/cdhs/snap/fy-2026-benefit-calculation.test.yaml#L157-L214)

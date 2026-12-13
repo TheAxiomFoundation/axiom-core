@@ -17,6 +17,16 @@ use crate::{EngineIdentity, Error, Result, WIRE_VERSION, digest, engine_identity
 
 const RECEIPT_FORMAT: &str = "axiom/execution-receipt/v0";
 
+/// Every list in the pinned engine's request format.
+const REQUEST_LISTS: [&str; 6] = [
+    "$.dataset.inputs",
+    "$.dataset.relations",
+    "$.dataset.relations[].tuple",
+    "$.queries",
+    "$.queries[].outputs",
+    "$.pins",
+];
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Scenario {
     /// Native pin values, sorted by their exact local derived-rule name.
@@ -75,6 +85,7 @@ pub fn parse_request(raw: &str) -> Result<CompiledExecutionRequest> {
             format!("unknown request fields: {}", ignored.join(", ")),
         ));
     }
+    reject_positional_records(&value, "$")?;
     validate_buffered_enum_fields(&value)?;
     validate_intervals(&request)?;
 
@@ -192,6 +203,24 @@ fn reject_assessment_date(value: &Value, path: &str) -> Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+/// Serde also reads a record written as a list of its values. The checks on
+/// field names can't see an extra or unsupported value there.
+fn reject_positional_records(value: &Value, path: &str) -> Result<()> {
+    match value {
+        Value::Object(fields) => fields.iter().try_for_each(|(key, value)| {
+            reject_positional_records(value, &format!("{path}.{key}"))
+        }),
+        Value::Array(values) if REQUEST_LISTS.contains(&path) => values
+            .iter()
+            .try_for_each(|value| reject_positional_records(value, &format!("{path}[]"))),
+        Value::Array(_) => Err(Error::new(
+            "positional_request_record",
+            format!("{path} must be an object with named fields, not a list"),
+        )),
+        _ => Ok(()),
+    }
 }
 
 fn require_keys(value: &Value, allowed: &[&str], path: &str) -> Result<()> {
@@ -519,6 +548,41 @@ rules:
             assert_eq!(error.code, "unknown_request_field", "{path}: {error}");
             assert!(error.message.contains("misspelled"), "{path}: {error}");
         }
+    }
+
+    #[test]
+    fn rejects_every_record_written_as_a_list_of_its_values() {
+        let records: [(&str, &[&str]); 10] = [
+            ("", &["mode", "dataset", "queries", "pins"]),
+            ("/dataset", &["inputs", "relations"]),
+            (
+                "/dataset/inputs/0",
+                &["name", "entity", "entity_id", "interval", "value"],
+            ),
+            ("/dataset/inputs/0/interval", &["start", "end"]),
+            ("/dataset/inputs/0/value", &["kind", "value"]),
+            ("/dataset/relations/0", &["name", "tuple", "interval"]),
+            ("/dataset/relations/0/interval", &["start", "end"]),
+            ("/queries/0", &["entity_id", "period", "outputs"]),
+            ("/pins/0", &["rule", "value"]),
+            ("/pins/0/value", &["kind", "value"]),
+        ];
+        for (path, fields) in records {
+            let mut value = request_value();
+            let record = value.pointer_mut(path).unwrap();
+            assert_eq!(record.as_object().unwrap().len(), fields.len(), "{path}");
+            *record = fields.iter().map(|field| record[*field].clone()).collect();
+            let raw = value.to_string();
+            // The engine's own types accept it, so this check must not.
+            serde_json::from_str::<CompiledExecutionRequest>(&raw).unwrap();
+            let error = parse_request(&raw).unwrap_err();
+            assert_eq!(error.code, "positional_request_record", "{path}: {error}");
+        }
+
+        // A flattened period has no positional form in the engine's types.
+        let mut value = request_value();
+        value["queries"][0]["period"] = json!(["month", "2026-01-01", "2026-01-31"]);
+        assert_eq!(parse(&value).unwrap_err().code, "invalid_request");
     }
 
     #[test]
