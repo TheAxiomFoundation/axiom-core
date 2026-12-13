@@ -1,4 +1,5 @@
-//! Synthetic January 2026 Colorado SNAP replay. Source pins in docs/prototype-contract.md.
+//! January 2026 Colorado SNAP replay: a synthetic household over real modules.
+//! Source pins in docs/prototype-contract.md.
 use axiom_core::{
     bundle::{self, BuildSpec, Bundle},
     digest,
@@ -6,11 +7,14 @@ use axiom_core::{
     identity::{Path, Policy, Selection, Status, check, observe},
     parse_json,
 };
+use axiom_rules_engine::api::ExecutionMode;
 use serde_json::json;
 use std::collections::BTreeMap;
 
 const PACKAGE: &str = "co-snap/earned-income-deduction";
 const OUTPUT: &str = "us:statutes/7/2014/e/2#snap_earned_income_deduction";
+const PINNED_RULE: &str = "us:statutes/7/2014/e/2#snap_earned_income_subject_to_deduction";
+const RATE: &str = "us:statutes/7/2014/e/2/B#snap_earned_income_deduction_rate";
 const SOURCES: &str = "729a850928960f87aa0f34e16389faf37d39201630ccbd8770be1cc8adcac462";
 
 fn fixture() -> (BuildSpec, BTreeMap<String, Bundle>) {
@@ -82,7 +86,8 @@ fn replay_distinguishes_facts_from_pins() {
 
     // Changing a fact preserves the execution context but changes the receipt.
     assert_eq!(facts.path, Path::Base);
-    assert_eq!(digest(&facts).unwrap(), digest(&base).unwrap());
+    let base_id = digest(&base).unwrap();
+    assert_eq!(check(&base_id, Some(&facts)).unwrap(), Status::Match);
     assert_eq!(adjusted.context_sha256, original.context_sha256);
     let context_id = digest(&original.context).unwrap();
     assert_eq!(digest(&adjusted.context).unwrap(), context_id);
@@ -96,7 +101,7 @@ fn replay_distinguishes_facts_from_pins() {
     assert_ne!(scenario.effective_program_id, facts.effective_program_id);
 
     let (replayed, replay) = run(&baseline);
-    assert_eq!(digest(&replayed).unwrap(), digest(&base).unwrap());
+    assert_eq!(digest(&replayed).unwrap(), base_id);
     assert_eq!(digest(&replay).unwrap(), receipt_id);
 
     for identity in [&base, &facts, &scenario] {
@@ -155,15 +160,20 @@ fn distinguish_four_paths_preserving_native_execution() {
     assert_eq!(scenario.path, Path::Scenario);
     assert_eq!(scenario.base_artifact_sha256, base.base_artifact_sha256);
     assert_ne!(scenario.effective_program_id, base.effective_program_id);
+    // Core computes both digests, so this shows only that it dropped no pins.
     assert_eq!(scenario.requested_pins_sha256, scenario.applied_pins_sha256);
 
-    // A successful pin can leave the amount unchanged.
+    // A successful pin can leave the amount unchanged. The engine's trace shows
+    // the pinned value in the expression it ran.
     let same_amount = request(true).replace("750", "1000");
     let (same, matching) = observe(named(), expected, &same_amount, Policy::AsRequested).unwrap();
     assert_eq!(amount(&matching), amount(&receipt));
     assert_eq!(same.path, Path::Scenario);
     assert_ne!(same.effective_program_id, base.effective_program_id);
-    assert_eq!(same.requested_pins_sha256, same.applied_pins_sha256);
+    let result = serde_json::to_value(&matching.result).unwrap();
+    let executed = result["results"][0]["trace"][PINNED_RULE]["executed_expression"].as_str();
+    let pinned = "(if (0 == 0) then 1000 else ";
+    assert!(executed.unwrap().starts_with(pinned));
 
     let (fallback, retried) = observe(named(), expected, &request(true), Policy::UseBase).unwrap();
     assert_eq!(amount(&retried), "200");
@@ -188,8 +198,39 @@ fn distinguish_four_paths_preserving_native_execution() {
 }
 
 #[test]
+fn record_requested_and_actual_modes() {
+    let (spec, packages) = fixture();
+    let expected = &packages[PACKAGE].manifest_sha256;
+    let run =
+        |raw: &str| observe(Selection::Root(&spec), expected, raw, Policy::AsRequested).unwrap();
+
+    // The engine runs this request in either mode. Only the modes differ.
+    let (explain, _) = run(&request(false));
+    let (mut fast, receipt) = run(&request(false).replace("explain", "fast"));
+    assert_eq!(amount(&receipt), "200");
+    assert_eq!(fast.requested_mode, ExecutionMode::Fast);
+    assert_eq!(fast.actual_mode, ExecutionMode::Fast);
+    let explain_id = digest(&explain).unwrap();
+    let err = check(&explain_id, Some(&fast)).unwrap_err();
+    assert_eq!(err.code, "identity_mismatch");
+    fast.requested_mode = ExecutionMode::Explain;
+    fast.actual_mode = ExecutionMode::Explain;
+    assert_eq!(check(&explain_id, Some(&fast)).unwrap(), Status::Match);
+
+    // The engine switches a fast request for a parameter output to explain.
+    let rate = request(false).replace(OUTPUT, RATE);
+    let (explain, _) = run(&rate);
+    let (switched, receipt) = run(&rate.replace("explain", "fast"));
+    assert_eq!(switched.requested_mode, ExecutionMode::Fast);
+    assert_eq!(switched.actual_mode, ExecutionMode::Explain);
+    assert!(receipt.result.metadata.fallback_reason.is_some());
+    assert_eq!(switched.path, Path::Base);
+    assert!(check(&digest(&explain).unwrap(), Some(&switched)).is_err());
+}
+
+#[test]
 fn reject_substitutions_and_never_retry_a_failed_scenario() {
-    let (_, mut packages) = fixture();
+    let (spec, mut packages) = fixture();
     let expected = packages[PACKAGE].manifest_sha256.clone();
     let named = || Selection::Named {
         packages: &packages,
@@ -211,12 +252,26 @@ fn reject_substitutions_and_never_retry_a_failed_scenario() {
     let err = observe(named(), &expected, &invalid, Policy::AsRequested).unwrap_err();
     assert_eq!(err.code, "execution_failed");
     assert!(!err.to_string().contains("private-pin"));
+    // UseBase discards the pin before the engine could reject it.
+    let (fallback, _) = observe(named(), &expected, &invalid, Policy::UseBase).unwrap();
+    assert_eq!(fallback.path, Path::Fallback);
+    assert_eq!(fallback.effective_program_id, base.effective_program_id);
     assert_eq!(
         observe(named(), &expected, &request(false), Policy::UseBase)
             .unwrap_err()
             .code,
         "no_scenario"
     );
+    let unknown = Selection::Named {
+        packages: &packages,
+        name: "co-snap/unknown",
+    };
+    let err = observe(unknown, &expected, &request(false), Policy::AsRequested).unwrap_err();
+    assert_eq!(err.code, "unknown_package");
+    let root = Selection::Root(&spec);
+    let wrong = "0".repeat(64);
+    let err = observe(root, &wrong, &request(false), Policy::AsRequested).unwrap_err();
+    assert_eq!(err.code, "bundle_digest_mismatch");
 
     packages.get_mut(PACKAGE).unwrap().artifact_json.push(' ');
     let same_name = Selection::Named {

@@ -21,7 +21,8 @@ pub enum Selection<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
     AsRequested,
-    /// Explicit caller decision for a request with pins. Never used on error.
+    /// Explicit caller decision for a request with pins. `observe` never
+    /// switches to this by itself.
     UseBase,
 }
 

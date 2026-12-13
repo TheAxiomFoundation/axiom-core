@@ -6,7 +6,7 @@ the real Axiom Rust engine. Every calculation runs through
 
 This is the first checkpoint of the [architecture proposal](docs/architecture.md),
 revised after [Fable's Subfleet review](docs/fable-review.md). Bundles are
-**unsigned development artifacts**, and the example rules are synthetic.
+**unsigned development artifacts**, and the demo rules are synthetic.
 The [build status](docs/implementation-status.md) records verification and scope.
 
 ## Run it

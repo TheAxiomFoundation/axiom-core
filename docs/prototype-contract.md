@@ -125,21 +125,48 @@ without an observation returns `Status::Unknown`. A mismatch returns an error.
 
 The identity includes the source closure, exact base bytes, executor binary,
 adapter source (`execution.rs`), query periods, output list digests and modes.
+It leaves out input values, entity ids, the result, the receipt's context
+digest and the engine's fallback reason. So `Status::Match` means the same
+package name, program, path, requested pins, query periods, requested outputs
+and modes. It does not mean the same household, inputs or amounts. The private receipt holds the omitted fields except the
+input values. Keep the original request for those.
+
+Three digests cover exact bytes: `base_artifact_sha256` (the stored artifact),
+`executor_sha256` (the running binary) and `adapter_source_sha256`
+(`execution.rs` only). The others cover canonical JSON of structured values,
+not request bytes: `bundle_sha256`, `source_closure_sha256`,
+`effective_program_id`, `requested_pins_sha256`, `applied_pins_sha256` and
+each query's `outputs_sha256`.
+
 The pinned engine applies pins internally (engine `src/api.rs:322-398`).
 Core derives the effective program ID by hashing the version tag, base
 artifact SHA-256, full engine identity and applied scenario SHA-256 as a
 canonical JSON array. The engine exposes no byte stream after applying pins.
+"Applied" means that the engine accepted the pins without error. Core computes
+that digest from the pins it sends. In `explain` mode, the receipt's trace
+shows the pinned value in the `executed_expression` of each pinned rule that
+the query evaluates.
 
 `Policy::AsRequested` runs the native request and propagates failures.
 `Policy::UseBase` explicitly discards requested pins before execution and
-records a fallback with separate requested and applied digests. A successful
-pin counts as a scenario even when the value stays the same. The ordinary
-CLI and Python transport have no automatic retry or change to their receipts.
-Keep observations private. Digests of small sets of pin values can reveal them.
+records a fallback with separate requested and applied digests. The engine
+never sees the discarded pins, so a fallback identity does not show that they
+were valid. A successful pin counts as a scenario even when the value stays
+the same. The ordinary CLI and Python transport have no automatic retry or
+change to their receipts.
 
-Run `cargo test --locked --test co_snap_identity`. The synthetic January
-2026 Colorado SNAP case checks the earned income deduction. The fixture
-copies two public CC0 module strings verbatim from
+The engine's mode fallback is separate from `Path::Fallback`. The engine can
+run a `fast` request in `explain` mode, for example when a query asks for a
+parameter. The identity then records different requested and actual modes, and
+its path stays the same.
+
+Keep observations private. Digests of small sets of pin values can reveal them.
+A custom period's `name` is caller text that appears in `queries`, so keep it
+private too.
+
+Run `cargo test --locked --test co_snap_identity`. The January 2026 Colorado
+SNAP case checks the earned income deduction. The household is synthetic; the
+rules are not. The fixture copies two public CC0 module strings verbatim from
 [rulespec-us at 80668176](https://github.com/TheAxiomFoundation/rulespec-us/tree/80668176b0537af67afe010aa13a3ebca4deb99c/us/statutes/7/2014/e)
 (`2.yaml` and `2/B.yaml`). The test pins their closure digest and builds
 the expected manifest in the test binary because that binary forms part

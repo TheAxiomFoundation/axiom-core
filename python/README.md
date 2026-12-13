@@ -25,7 +25,7 @@ An explicit `binary=` argument overrides `AXIOM_CORE_BIN`; otherwise the checkou
 
 These are **unsigned development bundles**. Digest verification establishes
 integrity against the supplied digest; it does not authenticate a publisher,
-validate law, or establish production readiness. The example fixtures are
+validate law, or establish production readiness. The fixtures these tests use are
 synthetic and execute through the pinned Axiom engine.
 
 Run the integration tests after building the actual CLI:
