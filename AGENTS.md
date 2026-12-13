@@ -13,5 +13,6 @@ Python models. No raw ProgramSpec execution is exposed through the facade.
 
 Run cargo fmt --all --check, cargo clippy --workspace --all-targets -- -D warnings,
 cargo test --workspace, cargo build --workspace, and the Python transport tests
-before handoff. All policy-like fixtures must be labeled synthetic and executed
-by the pinned engine. Keep source snapshots and expected digests explicit.
+before handoff. The pinned engine must execute every policy-like fixture. Label each
+one in fixtures/README.md as synthetic, or give the public module, commit and
+license it copies. Keep source snapshots and expected digests explicit.
