@@ -104,6 +104,17 @@ fn replay_distinguishes_facts_from_pins() {
     assert_eq!(digest(&replayed).unwrap(), base_id);
     assert_eq!(digest(&replay).unwrap(), receipt_id);
 
+    // The program id covers the base artifact and engine as well as the pins.
+    for (identity, receipt) in [(&base, &original), (&scenario, &pinned)] {
+        let parts = (
+            "axiom/effective-program/v1",
+            &receipt.context.artifact_sha256,
+            &receipt.context.engine,
+            &receipt.context.scenario_sha256,
+        );
+        assert_eq!(identity.effective_program_id, digest(&parts).unwrap());
+    }
+
     for identity in [&base, &facts, &scenario] {
         let projection = serde_json::to_string(identity).unwrap();
         for private in [
